@@ -1,3 +1,3 @@
 export { CreateReporteDto } from './create-reporte.dto';
 export { ListReportesDto } from './list-reportes.dto';
-export { HeatmapDto } from './heatmap.dto';
+export { HeatmapDto, HeatmapDetalladoDto, RESOLUCIONES_H3 } from './heatmap.dto';

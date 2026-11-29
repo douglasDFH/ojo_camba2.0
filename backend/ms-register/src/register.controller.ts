@@ -4,7 +4,7 @@ import { TCP_PATTERNS } from '@ojo-camba/common';
 import { RegisterService } from './register.service';
 import { CreateReporteDto } from './dto/create-reporte.dto';
 import { ListReportesDto } from './dto/list-reportes.dto';
-import { HeatmapDto } from './dto/heatmap.dto';
+import { HeatmapDetalladoDto, HeatmapDto } from './dto/heatmap.dto';
 
 @Controller()
 export class RegisterController {
@@ -36,7 +36,7 @@ export class RegisterController {
   }
 
   @MessagePattern(TCP_PATTERNS.REGISTER.GET_HEATMAP_DETAILED)
-  getHeatmapDetailed(@Payload() dto: { resolution?: number; solo_activos?: boolean }) {
+  getHeatmapDetailed(@Payload() dto: HeatmapDetalladoDto) {
     return this.registerService.heatmapDetailed(dto.resolution, dto.solo_activos);
   }
 

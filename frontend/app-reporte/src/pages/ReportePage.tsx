@@ -4,7 +4,7 @@ import { useGeolocation } from '../hooks/useGeolocation';
 import { getDeviceId } from '../lib/device';
 import { fetchAPI, mensajeDelServidor } from '../lib/api';
 import { leerFotoComprimida } from '../lib/imagen';
-import { enqueue, getQueue } from '../lib/offlineQueue';
+import { contarPendientes, enqueue } from '../lib/offlineQueue';
 import { useState, useRef } from 'react';
 import {
   ArrowLeft,
@@ -40,6 +40,8 @@ export default function ReportePage() {
   const [enviando, setEnviando] = useState(false);
   const [enviado, setEnviado] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Reportes guardados sin conexión (se lee de IndexedDB al guardar uno). */
+  const [pendientes, setPendientes] = useState(0);
 
   const handleImageCapture = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -66,21 +68,33 @@ export default function ReportePage() {
       // El autor sale del token de sesión; no se manda usuario_id.
     };
 
+    // Sin red: se guarda en el teléfono y se envía al volver la conexión. Si ni
+    // siquiera se puede guardar, se avisa en vez de mostrar "enviado".
+    const guardarParaDespues = async () => {
+      try {
+        await enqueue(body);
+        setPendientes(await contarPendientes());
+        setEnviado(true);
+      } catch {
+        setError(
+          'No hay conexión y no se pudo guardar el reporte en el teléfono. Intenta de nuevo cuando tengas señal.',
+        );
+      }
+    };
+
     if (!navigator.onLine) {
-      enqueue(body);
-      setEnviado(true);
+      await guardarParaDespues();
       setEnviando(false);
       return;
     }
 
     try {
       await fetchAPI('/reportes', { method: 'POST', body: JSON.stringify(body) });
+      setPendientes(0);
       setEnviado(true);
     } catch (err) {
       if (err instanceof TypeError) {
-        // Sin red: se guarda y se envía al volver la conexión.
-        enqueue(body);
-        setEnviado(true);
+        await guardarParaDespues();
       } else {
         // El servidor lo rechazó (fuera del área, demasiados reportes,
         // dispositivo bloqueado): reintentar no sirve, hay que avisar.
@@ -110,7 +124,6 @@ export default function ReportePage() {
   }
 
   if (enviado) {
-    const pendientes = getQueue().length;
     const offline = !navigator.onLine;
 
     const resetForm = () => {

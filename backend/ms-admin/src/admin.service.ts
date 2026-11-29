@@ -9,8 +9,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
-import * as crypto from 'crypto';
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import {
   Reporte,
   Dispositivo,
@@ -37,6 +36,7 @@ import {
   AsignarCuadrillaDto,
 } from './dto';
 import { OperacionService } from './operacion.service';
+import { guardarImagenCaso } from './imagen-caso';
 
 export interface DashboardInsight {
   nivel: 'alerta' | 'atencion' | 'positivo';
@@ -520,26 +520,13 @@ export class AdminService {
       }
     }
 
-    // Si viene una foto nueva en base64 (bitacora del tecnico), subirla a S3
-    // y persistir solo la key — igual que ms-register con las fotos de reportes.
-    let urlImagen = dto.url_imagen ?? null;
-    if (urlImagen) {
-      const match = urlImagen.match(/^data:image\/(\w+);base64,(.+)$/);
-      if (match) {
-        const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
-        const buffer = Buffer.from(match[2], 'base64');
-        const filename = `actualizaciones/${crypto.randomUUID()}.${ext}`;
-        await this.s3.send(
-          new PutObjectCommand({
-            Bucket: this.bucket,
-            Key: filename,
-            Body: buffer,
-            ContentType: `image/${ext}`,
-          }),
-        );
-        urlImagen = filename;
-      }
-    }
+    // La foto de la bitácora se valida y sube a S3; se persiste solo la clave.
+    const urlImagen = await guardarImagenCaso(
+      this.s3,
+      this.bucket,
+      'actualizaciones',
+      dto.url_imagen,
+    );
 
     // Bitácora, estado del caso y estado de sus reportes en una sola
     // transacción: un fallo a mitad no deja un caso con historia incoherente.

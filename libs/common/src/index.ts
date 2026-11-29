@@ -5,3 +5,4 @@ export * from './entities';
 export * from './auth/roles';
 export * from './motor/triaje';
 export * from './motor/ruta';
+export * from './imagen';

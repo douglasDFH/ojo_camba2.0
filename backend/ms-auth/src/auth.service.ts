@@ -15,6 +15,16 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { normalizarEmail } from './dto/email';
 
+/**
+ * true si el token se emitió antes del último cierre de sesión. `iat` está en
+ * segundos: un token del mismo segundo que el cierre se acepta, para que un
+ * login inmediatamente posterior no quede invalidado.
+ */
+export function emitidoAntesDelCierre(iat: number | undefined, cierre: Date | null): boolean {
+  if (!cierre) return false;
+  return (iat ?? 0) < Math.floor(cierre.getTime() / 1000);
+}
+
 @Injectable()
 export class AuthService implements OnModuleInit {
   private readonly REFRESH_TOKEN_DAYS = 30;
@@ -162,12 +172,22 @@ export class AuthService implements OnModuleInit {
 
   async logout(userId: number) {
     await this.revokeAllForUser(userId);
+    // Además del refresh token, invalida los access tokens ya emitidos: sin
+    // esto seguían sirviendo hasta vencer aunque la persona hubiera salido.
+    await this.usuarioRepo.update({ id: userId }, { sesion_invalidada_en: new Date() });
     return { ok: true };
   }
 
   async validateToken(token: string) {
     try {
       const payload = this.jwtService.verify(token);
+      const usuario = await this.usuarioRepo.findOne({
+        where: { id: payload.sub },
+        select: { id: true, sesion_invalidada_en: true },
+      });
+      if (!usuario || emitidoAntesDelCierre(payload.iat, usuario.sesion_invalidada_en)) {
+        return { valid: false, user_id: null, email: null, roles: [] };
+      }
       const roles = await this.usuarioRolRepo.find({
         where: { usuario_id: payload.sub },
         relations: ['rol'],

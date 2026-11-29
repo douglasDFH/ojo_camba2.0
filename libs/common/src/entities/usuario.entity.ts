@@ -32,6 +32,10 @@ export class Usuario {
   @CreateDateColumn({ type: 'timestamptz' })
   creado_en: Date;
 
+  /** Último cierre de sesión: los access tokens emitidos antes se rechazan. */
+  @Column({ type: 'timestamptz', nullable: true, select: false })
+  sesion_invalidada_en: Date | null;
+
   @ManyToOne('Nivel', { onDelete: 'SET NULL' })
   @JoinColumn({ name: 'nivel_id', foreignKeyConstraintName: 'FK_usuarios_nivel_id' })
   nivel?: Relation<Nivel>;

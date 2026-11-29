@@ -5,7 +5,8 @@ import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { Usuario, UsuarioRol, Rol, RefreshToken } from '@ojo-camba/common';
 import { FindOperator } from 'typeorm';
-import { AuthService } from './auth.service';
+import { AuthService, emitidoAntesDelCierre } from './auth.service';
+import { duracionAccessToken } from './auth.module';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { crearValidationPipe } from './validacion.pipe';
@@ -214,6 +215,7 @@ describe('AuthService', () => {
       const tokens = await (
         service as unknown as { generateTokens: (id: number) => Promise<{ access_token: string }> }
       ).generateTokens(1);
+      usuarioRepo.findOne.mockResolvedValue({ id: 1, sesion_invalidada_en: null });
       usuarioRolRepo.find.mockResolvedValue([{ rol: { nombre: 'moderador' } }]);
 
       const result = await service.validateToken(tokens.access_token);
@@ -226,6 +228,79 @@ describe('AuthService', () => {
     it('token invalido devuelve valid:false sin lanzar excepcion', async () => {
       const result = await service.validateToken('token-malformado');
       expect(result).toEqual({ valid: false, user_id: null, email: null, roles: [] });
+    });
+
+    const tokenDe = (id: number) =>
+      (service as unknown as { generateTokens: (id: number) => Promise<{ access_token: string }> })
+        .generateTokens(id)
+        .then((t) => t.access_token);
+
+    it('rechaza un token emitido antes del último cierre de sesión', async () => {
+      const token = await tokenDe(1);
+      usuarioRepo.findOne.mockResolvedValue({
+        id: 1,
+        sesion_invalidada_en: new Date(Date.now() + 5_000),
+      });
+      await expect(service.validateToken(token)).resolves.toMatchObject({ valid: false });
+    });
+
+    it('acepta un token emitido después del cierre (nuevo login)', async () => {
+      const token = await tokenDe(1);
+      usuarioRepo.findOne.mockResolvedValue({
+        id: 1,
+        sesion_invalidada_en: new Date(Date.now() - 60_000),
+      });
+      await expect(service.validateToken(token)).resolves.toMatchObject({ valid: true });
+    });
+
+    it('rechaza el token de una cuenta que ya no existe', async () => {
+      const token = await tokenDe(99);
+      usuarioRepo.findOne.mockResolvedValue(null);
+      await expect(service.validateToken(token)).resolves.toMatchObject({ valid: false });
+    });
+  });
+
+  describe('logout', () => {
+    it('revoca los refresh tokens y marca el cierre para invalidar los access tokens', async () => {
+      await service.logout(7);
+      expect(refreshTokenRepo.update).toHaveBeenCalledWith(
+        { usuario_id: 7, revoked: false },
+        { revoked: true },
+      );
+      expect(usuarioRepo.update).toHaveBeenCalledWith(
+        { id: 7 },
+        { sesion_invalidada_en: expect.any(Date) },
+      );
+    });
+  });
+
+  describe('emitidoAntesDelCierre', () => {
+    const cierre = new Date('2026-11-29T12:00:00.500Z');
+    const segundos = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
+
+    it('sin cierre registrado no invalida nada', () => {
+      expect(emitidoAntesDelCierre(segundos('2020-01-01T00:00:00Z'), null)).toBe(false);
+    });
+
+    it('invalida lo emitido antes del cierre', () => {
+      expect(emitidoAntesDelCierre(segundos('2026-11-29T11:59:59Z'), cierre)).toBe(true);
+    });
+
+    // iat tiene precisión de segundos: un login en el mismo segundo del cierre sigue valiendo.
+    it('acepta lo emitido en el mismo segundo del cierre', () => {
+      expect(emitidoAntesDelCierre(segundos('2026-11-29T12:00:00Z'), cierre)).toBe(false);
+    });
+  });
+
+  describe('duracionAccessToken', () => {
+    it.each([
+      [undefined, '1h'],
+      ['', '1h'],
+      ['15m', '15m'],
+      ['7d', '7d'],
+      ['mucho', '1h'],
+    ])('JWT_EXPIRES_IN=%p → %p', (valor, esperado) => {
+      expect(duracionAccessToken({ JWT_EXPIRES_IN: valor })).toBe(esperado);
     });
   });
 });

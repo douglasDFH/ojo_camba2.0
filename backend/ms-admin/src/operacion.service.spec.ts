@@ -116,6 +116,63 @@ describe('OperacionService', () => {
     );
   });
 
+  describe('registrarDerivacion (POST /operacion/tecnico/groups/:id/derivaciones)', () => {
+    const derivacion = {
+      grupo_id: 7,
+      entidad_destino: 'CRE',
+      motivo: 'Cable de media tensión expuesto',
+      usuario_id: 3,
+    };
+
+    beforeEach(() => {
+      grupoRepo.findOne.mockResolvedValue({ id: 7, cuadrilla_id: 2 });
+      miembroRepo.findOne.mockResolvedValue({ usuario_id: 3, es_responsable: true });
+    });
+
+    it('solo el responsable de la cuadrilla asignada puede derivar', async () => {
+      miembroRepo.findOne.mockResolvedValue({ usuario_id: 3, es_responsable: false });
+      await expect(
+        service.registrarDerivacion({ ...derivacion, evidencia_url: 'evidencias/a.jpg' }),
+      ).rejects.toThrow('no tiene permiso');
+      expect(derivacionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('sube la foto de evidencia validada y guarda solo la clave', async () => {
+      const s3 = jest.spyOn(S3Client.prototype, 'send').mockResolvedValue({} as never);
+
+      await service.registrarDerivacion({
+        ...derivacion,
+        evidencia_url: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==',
+      });
+
+      expect(s3).toHaveBeenCalledTimes(1);
+      expect(derivacionRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ evidencia_url: expect.stringMatching(/^evidencias\/.+\.jpg$/) }),
+      );
+      s3.mockRestore();
+    });
+
+    it('rechaza una evidencia que no es foto ni clave propia', async () => {
+      await expect(
+        service.registrarDerivacion({
+          ...derivacion,
+          evidencia_url: 'https://sitio-ajeno.example/foto.png',
+        }),
+      ).rejects.toThrow('La foto debe enviarse desde la cámara');
+      expect(derivacionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('responde 400 y no 500 si entidad o motivo no son texto', async () => {
+      await expect(
+        service.registrarDerivacion({
+          ...derivacion,
+          entidad_destino: 42 as unknown as string,
+          evidencia_url: 'evidencias/a.jpg',
+        }),
+      ).rejects.toThrow('requiere entidad, motivo y evidencia');
+    });
+  });
+
   it('no expone trabajos a un técnico sin membresía de cuadrilla', async () => {
     miembroRepo.find.mockResolvedValue([]);
     await expect(service.gruposDelTecnico(99)).resolves.toEqual({

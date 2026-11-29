@@ -343,6 +343,12 @@ export class OperacionController {
     );
   }
 
+  /**
+   * El responsable de la cuadrilla registra que el caso se deriva a otra
+   * entidad (p. ej. CRE, Saguapac). ms-admin verifica que sea el responsable
+   * de la cuadrilla asignada y valida la foto de evidencia.
+   */
+  @Post('tecnico/groups/:id/derivaciones')
   @RequireRoles(ROLES.TECNICO)
   registrarDerivacion(
     @Req() request: AuthenticatedRequest,

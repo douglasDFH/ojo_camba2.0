@@ -4,7 +4,11 @@ import { JwtService } from '@nestjs/jwt';
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { Usuario, UsuarioRol, Rol, RefreshToken } from '@ojo-camba/common';
+import { FindOperator } from 'typeorm';
 import { AuthService } from './auth.service';
+import { LoginDto } from './dto/login.dto';
+import { RegisterDto } from './dto/register.dto';
+import { crearValidationPipe } from './validacion.pipe';
 
 function makeRepoMock() {
   return {
@@ -140,6 +144,68 @@ describe('AuthService', () => {
           expect.objectContaining({ usuario_id: 42, rol_id: 2 }),
         ]),
       );
+    });
+  });
+
+  describe('emails sin distinguir mayúsculas', () => {
+    /** La búsqueda compara LOWER(email) con el email ya normalizado. */
+    const buscaSinMayusculas = (email: string) => {
+      const operador = usuarioRepo.findOne.mock.calls[0][0].where.email as FindOperator<string>;
+      expect(operador.type).toBe('raw');
+      expect(operador.objectLiteralParameters).toEqual({ email });
+      expect(operador.getSql!('"email"')).toBe('LOWER("email") = :email');
+    };
+
+    it('register guarda el email en minúsculas y sin espacios', async () => {
+      usuarioRepo.findOne.mockResolvedValue(null);
+      rolRepo.findOne.mockResolvedValue({ id: 1, nombre: 'ciudadano' });
+
+      const res = await service.register({
+        nombre: 'Ana',
+        email: '  Ana.Perez@Correo.BO ',
+        password: 'secret123',
+      });
+
+      expect(usuarioRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'ana.perez@correo.bo' }),
+      );
+      expect(res.user.email).toBe('ana.perez@correo.bo');
+      buscaSinMayusculas('ana.perez@correo.bo');
+    });
+
+    it('register rechaza "Ana@X.com" si ya existe una cuenta con otras mayúsculas', async () => {
+      usuarioRepo.findOne.mockResolvedValue({ id: 1, email: 'ana@x.com' });
+      await expect(
+        service.register({ nombre: 'Ana', email: 'Ana@X.com', password: 'secret123' }),
+      ).rejects.toThrow(ConflictException);
+      buscaSinMayusculas('ana@x.com');
+    });
+
+    it('login encuentra una cuenta antigua guardada con mayúsculas', async () => {
+      const hash = await bcrypt.hash('secret123', 4);
+      usuarioRepo.findOne.mockResolvedValue({
+        id: 3,
+        nombre: 'Ana',
+        email: 'Ana@X.com',
+        password_hash: hash,
+      });
+
+      await expect(
+        service.login({ email: 'ana@x.com', password: 'secret123' }),
+      ).resolves.toHaveProperty('access_token');
+      buscaSinMayusculas('ana@x.com');
+    });
+  });
+
+  describe('RegisterDto y LoginDto con el ValidationPipe', () => {
+    const pipe = crearValidationPipe();
+
+    it.each([
+      ['RegisterDto', RegisterDto, { nombre: 'Ana', email: ' ANA@X.com', password: 'secret123' }],
+      ['LoginDto', LoginDto, { email: 'Ana@X.com ', password: 'secret123' }],
+    ] as const)('%s normaliza el email antes de validarlo', async (_nombre, metatype, valor) => {
+      const dto = (await pipe.transform(valor, { type: 'body', metatype })) as { email: string };
+      expect(dto.email).toBe('ana@x.com');
     });
   });
 

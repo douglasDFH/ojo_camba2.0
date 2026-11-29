@@ -1,4 +1,5 @@
 import { IsEmail, IsString, MinLength, MaxLength } from 'class-validator';
+import { EmailNormalizado } from './email';
 
 export class RegisterDto {
   @IsString()
@@ -6,6 +7,7 @@ export class RegisterDto {
   @MaxLength(100)
   nombre: string;
 
+  @EmailNormalizado()
   @IsEmail()
   email: string;
 

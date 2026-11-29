@@ -48,6 +48,7 @@ pnpm docker:down
 |----------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `PORT_GT_P` | 3000 | — | — | — | — | — | — |
 | `PORT_GT_S` | — | 3005 | — | — | — | — | — |
+| `TRUST_PROXY` | ✅ `1` | — | — | — | — | — | — |
 | `TCP_PORT` | — | — | 3001 | 3002 | 3003 | 3004 | 3006 |
 | `DATABASE_URL` | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `JWT_SECRET` | — | — | ✅ | — | — | — | — |
@@ -213,6 +214,9 @@ Health:      GET / → 200
 Dominio:     api.ojocamba.com
 Env vars:
   PORT_GT_P=3000
+  # Detrás del proxy de Coolify: sin esto todos los clientes comparten la IP
+  # del proxy y el límite de intentos de login/registro se vuelve global.
+  TRUST_PROXY=1
   MS_AUTH_HOST=<ip-o-host-ms-auth>
   MS_AUTH_PORT=3001
   MS_REGISTER_HOST=<ip-o-host-ms-register>

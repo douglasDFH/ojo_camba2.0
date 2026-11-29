@@ -817,15 +817,21 @@ export class OperacionService implements OnModuleInit {
     usuario_id: number;
   }) {
     await this.verificarAsignacionTecnica(dto.grupo_id, dto.usuario_id, true);
-    if (!dto.entidad_destino.trim() || !dto.motivo.trim() || !dto.evidencia_url.trim()) {
+    const texto = (valor: unknown) => (typeof valor === 'string' ? valor.trim() : '');
+    const entidad = texto(dto.entidad_destino);
+    const motivo = texto(dto.motivo);
+    if (!entidad || !motivo || !texto(dto.evidencia_url)) {
       throw new BadRequestException('La derivación requiere entidad, motivo y evidencia.');
     }
+    // La evidencia pasa por la misma validación que la de las propuestas:
+    // foto real (JPEG, PNG o WebP, máx. 5 MB) o una clave propia del bucket.
+    const evidencia = await this.guardarEvidencia(dto.evidencia_url);
     return this.derivacionRepo.save(
       this.derivacionRepo.create({
         grupo_id: dto.grupo_id,
-        entidad_destino: dto.entidad_destino.trim(),
-        motivo: dto.motivo.trim(),
-        evidencia_url: dto.evidencia_url.trim(),
+        entidad_destino: entidad,
+        motivo,
+        evidencia_url: evidencia ?? '',
         confirmado_por_usuario_id: dto.usuario_id,
       }),
     );

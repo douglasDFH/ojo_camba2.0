@@ -2,6 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { ImagenManifest } from './domain';
 
+/** Foto de evidencia mínima válida (cabecera JPEG/JFIF) para las derivaciones simuladas. */
+const EVIDENCIA_SIMULADA = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
+
 export interface Sesion {
   token: string;
   usuarioId: number;
@@ -116,7 +119,9 @@ export class ApiOjoCamba {
     return this.request(`/operacion/tecnico/groups/${grupoId}/derivaciones`, {
       method: 'POST',
       token: tecnico.token,
-      body: { entidad_destino: destino, motivo, evidencia_url: 'simulador/evidencia-de-campo.jpg' },
+      // ms-admin valida la evidencia por sus bytes: se envía una cabecera JPEG
+      // mínima en vez de una clave inventada, que ahora se rechazaría.
+      body: { entidad_destino: destino, motivo, evidencia_url: EVIDENCIA_SIMULADA },
     });
   }
 

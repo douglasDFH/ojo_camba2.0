@@ -7,12 +7,13 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, In, Repository } from 'typeorm';
+import { ILike, In, Raw, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { Usuario, UsuarioRol, Rol, RefreshToken, ROLES } from '@ojo-camba/common';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { normalizarEmail } from './dto/email';
 
 @Injectable()
 export class AuthService implements OnModuleInit {
@@ -30,8 +31,21 @@ export class AuthService implements OnModuleInit {
     private readonly jwtService: JwtService,
   ) {}
 
+  /**
+   * Busca la cuenta sin distinguir mayúsculas. Las cuentas nuevas se guardan en
+   * minúsculas, pero las creadas antes pueden tener mayúsculas y deben poder
+   * entrar, y nadie debe poder registrar "Ana@x.com" si ya existe "ana@x.com".
+   */
+  private buscarPorEmail(email: string) {
+    const normalizado = normalizarEmail(email);
+    return this.usuarioRepo.findOne({
+      where: { email: Raw((columna) => `LOWER(${columna}) = :email`, { email: normalizado }) },
+    });
+  }
+
   async register(dto: RegisterDto) {
-    const existing = await this.usuarioRepo.findOne({ where: { email: dto.email } });
+    const email = normalizarEmail(dto.email);
+    const existing = await this.buscarPorEmail(email);
     if (existing) {
       throw new ConflictException('El email ya esta registrado');
     }
@@ -39,7 +53,7 @@ export class AuthService implements OnModuleInit {
     const password_hash = await bcrypt.hash(dto.password, 10);
     const usuario = this.usuarioRepo.create({
       nombre: dto.nombre,
-      email: dto.email,
+      email,
       password_hash,
     });
     await this.usuarioRepo.save(usuario);
@@ -79,14 +93,14 @@ export class AuthService implements OnModuleInit {
     }
 
     const password_hash = await bcrypt.hash(dto.password, 10);
-    let usuario = await this.usuarioRepo.findOne({ where: { email: dto.email } });
+    let usuario = await this.buscarPorEmail(dto.email);
     if (usuario) {
       usuario.nombre = dto.nombre;
       usuario.password_hash = password_hash;
     } else {
       usuario = this.usuarioRepo.create({
         nombre: dto.nombre,
-        email: dto.email,
+        email: normalizarEmail(dto.email),
         password_hash,
       });
     }
@@ -102,7 +116,7 @@ export class AuthService implements OnModuleInit {
   }
 
   async login(dto: LoginDto) {
-    const usuario = await this.usuarioRepo.findOne({ where: { email: dto.email } });
+    const usuario = await this.buscarPorEmail(dto.email);
     if (!usuario || !usuario.password_hash) {
       throw new UnauthorizedException('Credenciales invalidas');
     }

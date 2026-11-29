@@ -2,6 +2,7 @@ import { Controller, Post, Get, Body, Param, Inject, Query, Req, UseGuards } fro
 import { ClientProxy } from '@nestjs/microservices';
 import { ROLES, TCP_PATTERNS } from '@ojo-camba/common';
 import { sendRpc } from './rpc.helper';
+import { paginacion } from './paginacion';
 import {
   exigirPropioOGestion,
   RequireRoles,
@@ -49,8 +50,7 @@ export class AuthController {
   listUsers(@Query('page') page?: string, @Query('limit') limit?: string, @Query('q') q?: string) {
     return sendRpc(
       this.client.send(TCP_PATTERNS.AUTH.LIST_USERS, {
-        page: page ? Math.max(1, parseInt(page, 10) || 1) : undefined,
-        limit: limit ? Math.min(100, Math.max(1, parseInt(limit, 10) || 20)) : undefined,
+        ...paginacion(page, limit),
         q: q?.trim() || undefined,
       }),
     );

@@ -23,6 +23,7 @@ import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { TCP_PATTERNS } from '@ojo-camba/common';
 import { sendRpc } from './rpc.helper';
+import { paginacion } from './paginacion';
 import { EventsGateway } from './events/events.gateway';
 import type { FastifyReply } from 'fastify';
 
@@ -115,8 +116,7 @@ export class ReportesController {
 
     const resultado = await sendRpc(
       this.client.send<{ data: Record<string, unknown>[] }>(TCP_PATTERNS.REGISTER.LIST_REPORTS, {
-        page: query.page ? parseInt(query.page, 10) : undefined,
-        limit: query.limit ? parseInt(query.limit, 10) : undefined,
+        ...paginacion(query.page, query.limit),
         estado: query.estado,
         categoria_id: query.categoria_id ? parseInt(query.categoria_id, 10) : undefined,
         h3_res_8: query.h3_res_8,

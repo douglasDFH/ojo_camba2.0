@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Post, Query, Req, UseGuards } from '@nes
 import { ClientProxy } from '@nestjs/microservices';
 import { ROLES, TCP_PATTERNS } from '@ojo-camba/common';
 import { sendRpc } from './rpc.helper';
+import { paginacion } from './paginacion';
 import { RequireRoles, RolesGuard, TokenValidation } from './roles.guard';
 
 type AuthenticatedRequest = { user: TokenValidation };
@@ -17,8 +18,7 @@ export class GestionAccesosController {
   listCiudadanos(@Query() query: { page?: string; limit?: string; q?: string }) {
     return sendRpc(
       this.auth.send(TCP_PATTERNS.AUTH.LIST_CIUDADANOS, {
-        page: query.page ? parseInt(query.page, 10) : undefined,
-        limit: query.limit ? parseInt(query.limit, 10) : undefined,
+        ...paginacion(query.page, query.limit),
         q: query.q || undefined,
       }),
     );
@@ -33,8 +33,7 @@ export class GestionAccesosController {
   listSolicitudes(@Query() query: { page?: string; limit?: string }) {
     return sendRpc(
       this.auth.send(TCP_PATTERNS.AUTH.LIST_SOLICITUDES_TI, {
-        page: query.page ? parseInt(query.page, 10) : undefined,
-        limit: query.limit ? parseInt(query.limit, 10) : undefined,
+        ...paginacion(query.page, query.limit),
       }),
     );
   }

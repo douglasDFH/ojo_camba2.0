@@ -1,5 +1,6 @@
-import { IsOptional, IsInt, IsString, Min, Max } from 'class-validator';
+import { IsOptional, IsIn, IsInt, IsString, Min } from 'class-validator';
 import { Type } from 'class-transformer';
+import { RESOLUCIONES_H3 } from './heatmap.dto';
 
 export class ListReportesDto {
   @IsOptional()
@@ -43,8 +44,7 @@ export class ListReportesDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(0)
-  @Max(15)
+  @IsIn(RESOLUCIONES_H3)
   h3_resolution?: number;
 
   @IsOptional()

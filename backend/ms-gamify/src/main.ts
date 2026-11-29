@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { AppModule } from './app.module';
 import { RpcExceptionFilter } from './rpc-exception.filter';
+import { crearValidationPipe } from './validacion.pipe';
 
 async function bootstrap() {
   const port = parseInt(process.env.TCP_PORT ?? '3004', 10);
@@ -12,6 +13,7 @@ async function bootstrap() {
   });
 
   app.useGlobalFilters(new RpcExceptionFilter());
+  app.useGlobalPipes(crearValidationPipe());
 
   await app.listen();
   console.log(`MS Gamify listening on TCP :${port}`);

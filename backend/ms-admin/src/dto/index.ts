@@ -6,6 +6,10 @@ import {
   IsOptional,
   IsIn,
   IsBoolean,
+  IsDateString,
+  IsLatitude,
+  IsLongitude,
+  IsString,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { Gravedad } from '@ojo-camba/common';
@@ -42,14 +46,35 @@ export class UpdateCaseDto {
   @IsInt()
   usuario_id: number;
 
+  @IsString()
   @IsNotEmpty()
   comentario: string;
 
+  // Cada campo opcional necesita su decorador: con whitelist, uno sin
+  // decorar se descarta en silencio y la bitácora lo perdería.
+  @IsOptional()
+  @IsString()
   url_imagen?: string;
+
+  // El servicio comprueba además que sea una transición legal del caso.
+  @IsOptional()
+  @IsString()
   estado_nuevo?: string;
+
+  @IsOptional()
+  @IsString()
   recursos_solicitados?: string;
+
+  @IsOptional()
+  @IsDateString()
   fecha_estimada_fin?: string;
+
+  @IsOptional()
+  @IsLatitude()
   lat_actualizada?: number;
+
+  @IsOptional()
+  @IsLongitude()
   lng_actualizada?: number;
 }
 

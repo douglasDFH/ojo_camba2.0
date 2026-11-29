@@ -5,6 +5,7 @@ import { RegisterService } from './register.service';
 import { CreateReporteDto } from './dto/create-reporte.dto';
 import { ListReportesDto } from './dto/list-reportes.dto';
 import { HeatmapDetalladoDto, HeatmapDto } from './dto/heatmap.dto';
+import { VincularDispositivoDto } from './dto/vincular-dispositivo.dto';
 
 @Controller()
 export class RegisterController {
@@ -41,7 +42,7 @@ export class RegisterController {
   }
 
   @MessagePattern(TCP_PATTERNS.REGISTER.VINCULAR_DEVICE)
-  vincularDevice(@Payload() dto: { usuario_id: number; device_id: string }) {
+  vincularDevice(@Payload() dto: VincularDispositivoDto) {
     return this.registerService.vincularDevice(dto.usuario_id, dto.device_id);
   }
 

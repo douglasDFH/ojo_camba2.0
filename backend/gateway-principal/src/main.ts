@@ -2,11 +2,12 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { AppModule } from './app.module';
+import { leerTrustProxy } from './trust-proxy';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ logger: true, bodyLimit: 10485760 }),
+    new FastifyAdapter({ logger: true, bodyLimit: 10485760, trustProxy: leerTrustProxy() }),
   );
 
   app.enableCors({

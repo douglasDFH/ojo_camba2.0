@@ -91,8 +91,8 @@ describe('crearValidationPipe en un microservicio TCP', () => {
   });
 
   it('rechaza un reporte sin device_id', async () => {
-    const { device_id: _omitido, ...sinDispositivo } = REPORTE_VALIDO;
-    const respuesta = await enviar('eco.reporte', sinDispositivo);
+    // JSON no transporta undefined: el payload llega sin la clave device_id.
+    const respuesta = await enviar('eco.reporte', { ...REPORTE_VALIDO, device_id: undefined });
     expect(respuesta).toMatchObject({ status: 'error', statusCode: 400 });
     expect(respuesta.message).toContain('device_id');
   });

@@ -14,6 +14,7 @@ import { ReportesController } from './reportes.controller';
 import { EventsGateway } from './events/events.gateway';
 import {
   exigirPropioOGestion,
+  LecturaPublicaGuard,
   OptionalAuthGuard,
   ROLES_GESTION,
   ROLES_REQUERIDOS,
@@ -41,8 +42,9 @@ const PUBLICAS: Record<string, string[]> = {
   ],
   AuthController: ['register', 'login', 'refresh', 'validate'],
   GamifyController: ['levels'],
-  // `create` usa autenticación opcional (reporte anónimo); se verifica abajo.
-  ReportesController: ['list', 'heatmap', 'heatmapDetailed', 'get', 'getImagen'],
+  // `create` usa autenticación opcional (reporte anónimo); `list` y `get` usan
+  // LecturaPublicaGuard (públicas, pero ocultan datos privados). Se verifica abajo.
+  ReportesController: ['heatmap', 'heatmapDetailed', 'getImagen'],
 };
 
 const rutas = (c: Controlador): string[] =>
@@ -216,5 +218,129 @@ describe('Rutas de IA: el rol coincide con la pantalla que las usa', () => {
 
   it('el asistente está disponible para todos los roles de gestión', () => {
     expect(rolesDeRuta(AsistenteController, 'chat')).toEqual(ROLES_GESTION);
+  });
+});
+
+describe('LecturaPublicaGuard', () => {
+  const contexto = (headers: Record<string, string>) => {
+    const request: { headers: Record<string, string>; user?: TokenValidation } = { headers };
+    const ctx = {
+      switchToHttp: () => ({ getRequest: () => request }),
+    } as unknown as ExecutionContext;
+    return { ctx, request };
+  };
+  const guard = (validacion: Partial<TokenValidation>) =>
+    new LecturaPublicaGuard({
+      send: jest.fn().mockReturnValue(of({ valid: true, user_id: 7, roles: [], ...validacion })),
+    } as unknown as ClientProxy);
+
+  it('sin cabecera deja pasar como anónimo', async () => {
+    const { ctx, request } = contexto({});
+    await expect(guard({}).canActivate(ctx)).resolves.toBe(true);
+    expect(request.user).toBeUndefined();
+  });
+
+  it('con token válido identifica al usuario', async () => {
+    const { ctx, request } = contexto({ authorization: 'Bearer abc' });
+    await guard({}).canActivate(ctx);
+    expect(request.user?.user_id).toBe(7);
+  });
+
+  // Ser anónimo en una lectura pública solo quita permisos: una sesión vencida
+  // no debe dejar al ciudadano sin mapa.
+  it('con token vencido deja pasar como anónimo', async () => {
+    const { ctx, request } = contexto({ authorization: 'Bearer vencido' });
+    await expect(guard({ valid: false, user_id: null }).canActivate(ctx)).resolves.toBe(true);
+    expect(request.user).toBeUndefined();
+  });
+});
+
+describe('GET /reportes no expone a quién hizo o revisó un reporte', () => {
+  const REPORTE = {
+    id: 1,
+    estado: 'Aceptado',
+    categoria_id: 1,
+    grupo_id: 4,
+    lat: '-17.7800000',
+    lng: '-63.1800000',
+    device_id: 'dispositivo-secreto',
+    usuario_id: 7,
+    admitido_por_usuario_id: 2,
+    descartado_por_usuario_id: null,
+  };
+  const PUBLICO = {
+    id: 1,
+    estado: 'Aceptado',
+    categoria_id: 1,
+    grupo_id: 4,
+    lat: '-17.7800000',
+    lng: '-63.1800000',
+  };
+  const ciudadano: TokenValidation = { valid: true, user_id: 7, roles: [ROLES.CIUDADANO] };
+  const backoffice: TokenValidation = { valid: true, user_id: 2, roles: [ROLES.BACKOFFICE] };
+
+  const controlador = (respuesta: unknown) => {
+    const send = jest.fn().mockReturnValue(of(respuesta));
+    const events = {} as unknown as EventsGateway;
+    return { send, ctl: new ReportesController({ send } as unknown as ClientProxy, events) };
+  };
+
+  it('list y get usan la identidad tolerante de lectura pública', () => {
+    for (const metodo of ['list', 'get'] as const) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, ReportesController.prototype[metodo])).toEqual([
+        LecturaPublicaGuard,
+      ]);
+    }
+  });
+
+  it('el listado anónimo oculta device_id, usuario_id y los ids del personal', async () => {
+    const { ctl } = controlador({ data: [REPORTE], total: 1, page: 1, limit: 20 });
+    await expect(ctl.list({}, {})).resolves.toEqual({
+      data: [PUBLICO],
+      total: 1,
+      page: 1,
+      limit: 20,
+    });
+  });
+
+  it('la ficha anónima de un reporte también los oculta', async () => {
+    const { ctl } = controlador(REPORTE);
+    await expect(ctl.get({}, '1')).resolves.toEqual(PUBLICO);
+  });
+
+  it('un ciudadano con sesión tampoco ve los datos de otros', async () => {
+    const { ctl } = controlador({ data: [REPORTE], total: 1 });
+    await expect(ctl.list({ user: ciudadano }, { grupo_id: '4' })).resolves.toEqual({
+      data: [PUBLICO],
+      total: 1,
+    });
+  });
+
+  it('un rol de gestión recibe el reporte completo para moderar', async () => {
+    const { ctl } = controlador(REPORTE);
+    await expect(ctl.get({ user: backoffice }, '1')).resolves.toEqual(REPORTE);
+  });
+
+  it('filtrar por usuario_id sin sesión responde 401 y no consulta', async () => {
+    const { send, ctl } = controlador({ data: [] });
+    await expect(ctl.list({}, { usuario_id: '7' })).rejects.toThrow(UnauthorizedException);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('un ciudadano no puede listar los reportes de otra cuenta', async () => {
+    const { send, ctl } = controlador({ data: [] });
+    await expect(ctl.list({ user: ciudadano }, { usuario_id: '8' })).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('un ciudadano lista sus propios reportes', async () => {
+    const { send, ctl } = controlador({ data: [REPORTE] });
+    await ctl.list({ user: ciudadano }, { usuario_id: '7' });
+    expect(send).toHaveBeenCalledWith(
+      TCP_PATTERNS.REGISTER.LIST_REPORTS,
+      expect.objectContaining({ usuario_id: 7 }),
+    );
   });
 });

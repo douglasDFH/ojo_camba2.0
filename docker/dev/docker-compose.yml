@@ -55,7 +55,7 @@ services:
       TCP_PORT: 3001
       DATABASE_URL: postgresql://ojocamba:ojocamba_secret@postgres:5432/ojocamba
       JWT_SECRET: dev_jwt_secret_change_in_prod
-      JWT_EXPIRES_IN: 7d
+      JWT_EXPIRES_IN: 1h
     networks:
       - ojo-camba-net
     depends_on:

@@ -128,7 +128,7 @@ Env vars:
   TCP_PORT=3001
   DATABASE_URL=postgresql://ojocamba:<password>@<pg-host>:5432/ojocamba
   JWT_SECRET=<secret>
-  JWT_EXPIRES_IN=7d
+  JWT_EXPIRES_IN=1h
 Watch Paths:
   backend/ms-auth/**  libs/**  package.json  pnpm-lock.yaml  tsconfig.base.json  docker/prod/Dockerfile.ms-auth
 ```

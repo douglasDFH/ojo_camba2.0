@@ -33,7 +33,9 @@ import {
     JwtModule.registerAsync({
       useFactory: () => ({
         secret: exigirJwtSecret(),
-        signOptions: { expiresIn: '7d' as const },
+        // JWT_EXPIRES_IN estaba documentada pero el código fijaba '7d'. Con la
+        // renovación por refresh token, el access token puede ser corto.
+        signOptions: { expiresIn: duracionAccessToken() },
       }),
     }),
   ],
@@ -43,6 +45,14 @@ import {
 export class AuthModule {}
 
 const SECRETOS_DE_EJEMPLO = ['dev_jwt_secret_change_in_prod', 'change_me_in_production'];
+
+/** Duración del access token: JWT_EXPIRES_IN (p. ej. "1h", "15m") o 1 hora. */
+export function duracionAccessToken(
+  env: NodeJS.ProcessEnv = process.env,
+): `${number}${'s' | 'm' | 'h' | 'd'}` {
+  const valor = env.JWT_EXPIRES_IN?.trim();
+  return valor && /^\d+[smhd]$/.test(valor) ? (valor as `${number}${'s' | 'm' | 'h' | 'd'}`) : '1h';
+}
 
 export function exigirJwtSecret(env: NodeJS.ProcessEnv = process.env): string {
   const secreto = env.JWT_SECRET?.trim();

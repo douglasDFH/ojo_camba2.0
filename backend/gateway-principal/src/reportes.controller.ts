@@ -8,15 +8,41 @@ import {
   Query,
   Res,
   Req,
+  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { OptionalAuthGuard, RolesGuard, type TokenValidation } from './roles.guard';
+import {
+  exigirPropioOGestion,
+  LecturaPublicaGuard,
+  OptionalAuthGuard,
+  puedeVerDatosInternos,
+  RolesGuard,
+  type TokenValidation,
+} from './roles.guard';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { TCP_PATTERNS } from '@ojo-camba/common';
 import { sendRpc } from './rpc.helper';
 import { EventsGateway } from './events/events.gateway';
 import type { FastifyReply } from 'fastify';
+
+/**
+ * Campos que identifican a quién hizo o revisó un reporte. El mapa y la ficha
+ * pública no los necesitan, y device_id además sirve para vincular reportes
+ * anónimos a una cuenta (POST /reportes/vincular).
+ */
+export const CAMPOS_PRIVADOS_REPORTE = [
+  'device_id',
+  'usuario_id',
+  'admitido_por_usuario_id',
+  'descartado_por_usuario_id',
+] as const;
+
+export function ocultarDatosPrivados<T extends Record<string, unknown>>(reporte: T) {
+  const publico: Record<string, unknown> = { ...reporte };
+  for (const campo of CAMPOS_PRIVADOS_REPORTE) delete publico[campo];
+  return publico as Omit<T, (typeof CAMPOS_PRIVADOS_REPORTE)[number]>;
+}
 
 @Controller('reportes')
 export class ReportesController {
@@ -59,7 +85,9 @@ export class ReportesController {
   }
 
   @Get()
-  list(
+  @UseGuards(LecturaPublicaGuard)
+  async list(
+    @Req() request: { user?: TokenValidation },
     @Query()
     query: {
       page?: string;
@@ -74,20 +102,33 @@ export class ReportesController {
       grupo_id?: string;
     },
   ) {
-    return sendRpc(
-      this.client.send(TCP_PATTERNS.REGISTER.LIST_REPORTS, {
+    // Filtrar por cuenta revela qué reportó una persona: solo ella o gestión.
+    // El filtro por device_id no se restringe: el id del dispositivo solo lo
+    // conoce su dueño, ahora que las respuestas públicas ya no lo muestran.
+    const usuarioId = query.usuario_id ? parseInt(query.usuario_id, 10) : undefined;
+    if (usuarioId !== undefined) {
+      if (!request.user) {
+        throw new UnauthorizedException('Inicia sesión para ver los reportes de una cuenta.');
+      }
+      exigirPropioOGestion(request.user, usuarioId);
+    }
+
+    const resultado = await sendRpc(
+      this.client.send<{ data: Record<string, unknown>[] }>(TCP_PATTERNS.REGISTER.LIST_REPORTS, {
         page: query.page ? parseInt(query.page, 10) : undefined,
         limit: query.limit ? parseInt(query.limit, 10) : undefined,
         estado: query.estado,
         categoria_id: query.categoria_id ? parseInt(query.categoria_id, 10) : undefined,
         h3_res_8: query.h3_res_8,
         device_id: query.device_id,
-        usuario_id: query.usuario_id ? parseInt(query.usuario_id, 10) : undefined,
+        usuario_id: usuarioId,
         h3_cell: query.h3_cell,
         h3_resolution: query.h3_resolution ? parseInt(query.h3_resolution, 10) : undefined,
         grupo_id: query.grupo_id ? parseInt(query.grupo_id, 10) : undefined,
       }),
     );
+    if (puedeVerDatosInternos(request.user)) return resultado;
+    return { ...resultado, data: resultado.data.map(ocultarDatosPrivados) };
   }
 
   @Get('heatmap')
@@ -113,10 +154,14 @@ export class ReportesController {
   }
 
   @Get(':id')
-  get(@Param('id') id: string) {
-    return sendRpc(
-      this.client.send(TCP_PATTERNS.REGISTER.GET_REPORT, { report_id: parseInt(id, 10) }),
+  @UseGuards(LecturaPublicaGuard)
+  async get(@Req() request: { user?: TokenValidation }, @Param('id') id: string) {
+    const reporte = await sendRpc(
+      this.client.send<Record<string, unknown>>(TCP_PATTERNS.REGISTER.GET_REPORT, {
+        report_id: parseInt(id, 10),
+      }),
     );
+    return puedeVerDatosInternos(request.user) ? reporte : ocultarDatosPrivados(reporte);
   }
 
   @Post('vincular')

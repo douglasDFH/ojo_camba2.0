@@ -14,7 +14,7 @@ import { GestionAccesosController } from './gestion-accesos.controller';
 import { PrediccionController } from './prediccion.controller';
 import { EventsModule } from './events/events.module';
 import { BackofficeGuard } from './ai-access.guard';
-import { OptionalAuthGuard, RolesGuard } from './roles.guard';
+import { LecturaPublicaGuard, OptionalAuthGuard, RolesGuard } from './roles.guard';
 
 @Module({
   imports: [
@@ -76,6 +76,6 @@ import { OptionalAuthGuard, RolesGuard } from './roles.guard';
     GestionAccesosController,
     PrediccionController,
   ],
-  providers: [BackofficeGuard, RolesGuard, OptionalAuthGuard],
+  providers: [BackofficeGuard, RolesGuard, OptionalAuthGuard, LecturaPublicaGuard],
 })
 export class AppModule {}

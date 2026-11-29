@@ -94,6 +94,39 @@ export class OptionalAuthGuard implements CanActivate {
   }
 }
 
+/**
+ * Identidad tolerante para lecturas públicas: con un token válido identifica al
+ * usuario; sin cabecera, o con un token vencido o inválido, sigue como anónimo.
+ *
+ * A diferencia de OptionalAuthGuard no rechaza el token malo: en una lectura
+ * pública ser anónimo solo quita permisos, nunca los da, y la app ciudadana no
+ * renueva el token, así que rechazarlo dejaría sin mapa a quien tenga la sesión
+ * vencida. Las rutas que escriben o atribuyen datos usan OptionalAuthGuard.
+ */
+@Injectable()
+export class LecturaPublicaGuard implements CanActivate {
+  constructor(@Inject('MS_AUTH') private readonly auth: ClientProxy) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context
+      .switchToHttp()
+      .getRequest<{ headers: { authorization?: string }; user?: TokenValidation }>();
+    const token = request.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (!token) return true;
+
+    const validation = await firstValueFrom(
+      this.auth.send<TokenValidation>(TCP_PATTERNS.AUTH.VALIDATE_TOKEN, { token }),
+    );
+    if (validation.valid && validation.user_id != null) request.user = validation;
+    return true;
+  }
+}
+
+/** Solo los roles de gestión ven quién hizo o revisó un reporte. */
+export function puedeVerDatosInternos(user?: TokenValidation): boolean {
+  return !!user && tieneAlgunRol(user.roles, ROLES_GESTION);
+}
+
 /** El usuario solo puede leer sus propios datos, salvo que tenga un rol de gestión. */
 export function exigirPropioOGestion(user: TokenValidation, usuarioId: number): void {
   if (user.user_id === usuarioId) return;

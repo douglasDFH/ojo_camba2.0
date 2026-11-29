@@ -13,6 +13,7 @@ import {
 import { ClientProxy } from '@nestjs/microservices';
 import { EstadoCaso, ROLES, TCP_PATTERNS } from '@ojo-camba/common';
 import { sendRpc } from './rpc.helper';
+import { paginacion } from './paginacion';
 import { RequireRoles, RolesGuard, TokenValidation } from './roles.guard';
 
 type AuthenticatedRequest = { user: TokenValidation };
@@ -44,8 +45,7 @@ export class OperacionController {
     return sendRpc(
       this.admin.send(TCP_PATTERNS.ADMIN.LIST_VISITAS_TECNICO, {
         usuario_id: request.user.user_id,
-        page: page ? parseInt(page, 10) : undefined,
-        limit: limit ? parseInt(limit, 10) : undefined,
+        ...paginacion(page, limit),
       }),
     );
   }
@@ -73,8 +73,7 @@ export class OperacionController {
     return sendRpc(
       this.admin.send(TCP_PATTERNS.ADMIN.LIST_VISITAS_CUADRILLA, {
         usuario_id: request.user.user_id,
-        page: page ? parseInt(page, 10) : undefined,
-        limit: limit ? parseInt(limit, 10) : undefined,
+        ...paginacion(page, limit),
       }),
     );
   }
@@ -248,8 +247,7 @@ export class OperacionController {
     return sendRpc(
       this.admin.send(TCP_PATTERNS.ADMIN.LIST_GRUPOS_TECNICO, {
         usuario_id: request.user.user_id,
-        page: page ? parseInt(page, 10) : undefined,
-        limit: limit ? parseInt(limit, 10) : undefined,
+        ...paginacion(page, limit),
       }),
     );
   }

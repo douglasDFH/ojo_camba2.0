@@ -19,7 +19,16 @@ import {
   PutObjectCommand,
   GetObjectCommand,
 } from '@aws-sdk/client-s3';
-import { Reporte, Dispositivo, Categoria, Gravedad } from '@ojo-camba/common';
+import {
+  Reporte,
+  Dispositivo,
+  Categoria,
+  Gravedad,
+  decodificarImagen,
+  ImagenInvalidaError,
+  MAX_IMAGEN_BYTES,
+  type ImagenDecodificada,
+} from '@ojo-camba/common';
 import { CreateReporteDto } from './dto/create-reporte.dto';
 import { ListReportesDto } from './dto/list-reportes.dto';
 
@@ -62,56 +71,16 @@ export function reportesPorHora(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isInteger(valor) && valor > 0 ? valor : 10;
 }
 
-/** Tamaño máximo de la foto ya decodificada. */
-export const MAX_IMAGEN_BYTES = 5 * 1024 * 1024;
+export { MAX_IMAGEN_BYTES };
 
-const FIRMAS: { ext: string; contentType: string; coincide: (b: Buffer) => boolean }[] = [
-  {
-    ext: 'jpg',
-    contentType: 'image/jpeg',
-    coincide: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
-  },
-  {
-    ext: 'png',
-    contentType: 'image/png',
-    coincide: (b) =>
-      b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
-  },
-  {
-    ext: 'webp',
-    contentType: 'image/webp',
-    coincide: (b) =>
-      b.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      b.subarray(8, 12).toString('ascii') === 'WEBP',
-  },
-];
-
-/**
- * La foto llega como data URL. El tipo se decide por los bytes reales del
- * archivo, no por lo que declara el cliente: así no se guarda en el bucket algo
- * que no es una imagen.
- */
-export function validarImagen(dataUrl: string): {
-  buffer: Buffer;
-  ext: string;
-  contentType: string;
-} {
-  const match = dataUrl.match(/^data:image\/[\w.+-]+;base64,(.+)$/);
-  if (!match) {
-    throw new BadRequestException(
-      'Formato de imagen invalido. Se espera data:image/...;base64,...',
-    );
+/** Valida la foto del reporte (ver decodificarImagen en @ojo-camba/common). */
+export function validarImagen(dataUrl: string): ImagenDecodificada {
+  try {
+    return decodificarImagen(dataUrl);
+  } catch (error) {
+    if (error instanceof ImagenInvalidaError) throw new BadRequestException(error.message);
+    throw error;
   }
-  const buffer = Buffer.from(match[1], 'base64');
-  if (buffer.length === 0) throw new BadRequestException('La imagen está vacía.');
-  if (buffer.length > MAX_IMAGEN_BYTES) {
-    throw new BadRequestException(
-      `La imagen pesa ${(buffer.length / 1024 / 1024).toFixed(1)} MB; el máximo es 5 MB.`,
-    );
-  }
-  const tipo = FIRMAS.find((firma) => firma.coincide(buffer));
-  if (!tipo) throw new BadRequestException('El archivo no es una imagen JPEG, PNG ni WebP.');
-  return { buffer, ext: tipo.ext, contentType: tipo.contentType };
 }
 
 @Injectable()

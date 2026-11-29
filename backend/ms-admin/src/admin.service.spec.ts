@@ -438,6 +438,55 @@ describe('AdminService', () => {
     });
   });
 
+  describe('cambios de estado simultáneos', () => {
+    it('rejectReport lee el reporte con bloqueo dentro de una transacción', async () => {
+      reporteRepo.findOne.mockResolvedValue({ id: 4, estado: EstadoReporte.Reportado });
+
+      await service.rejectReport({
+        report_id: 4,
+        moderador_id: 12,
+        motivo: 'evidencia_insuficiente',
+      });
+
+      expect(reporteRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 4 },
+        lock: { mode: 'pessimistic_write' },
+      });
+    });
+
+    it('rejectReport no pisa un reporte que otro moderador acaba de aceptar', async () => {
+      reporteRepo.findOne.mockResolvedValue({ id: 4, estado: EstadoReporte.Aceptado, grupo_id: 9 });
+
+      await expect(
+        service.rejectReport({ report_id: 4, moderador_id: 12, motivo: 'evidencia_insuficiente' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(reporteRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('updateCase vuelve a validar la transición sobre la fila bloqueada', async () => {
+      // Al leer, el caso estaba EnTrabajo; al bloquearlo, otro usuario ya lo
+      // había finalizado. El segundo "Finalizado" no debe registrarse.
+      grupoRepo.findOne
+        .mockResolvedValueOnce({ id: 1, estado_actual: EstadoCaso.EnTrabajo })
+        .mockResolvedValueOnce({ id: 1, estado_actual: EstadoCaso.Finalizado });
+
+      await expect(
+        service.updateCase({
+          grupo_id: 1,
+          usuario_id: 2,
+          comentario: 'terminado',
+          estado_nuevo: EstadoCaso.Finalizado,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(grupoRepo.findOne).toHaveBeenLastCalledWith({
+        where: { id: 1 },
+        lock: { mode: 'pessimistic_write' },
+      });
+      expect(actualizacionRepo.save).not.toHaveBeenCalled();
+      expect(grupoRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
   describe('rechazo y calidad de Backoffice (ISSUE-30)', () => {
     it('exige un motivo estandarizado y deja el descarte digital auditado', async () => {
       const reporte = { id: 4, estado: EstadoReporte.Reportado };

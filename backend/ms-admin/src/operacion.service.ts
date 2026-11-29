@@ -23,8 +23,8 @@ import {
   VisitaCaso,
   puedeTransicionarCaso,
 } from '@ojo-camba/common';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import * as crypto from 'crypto';
+import { S3Client } from '@aws-sdk/client-s3';
+import { guardarImagenCaso } from './imagen-caso';
 import { In, IsNull, Repository } from 'typeorm';
 
 /** Estados que el técnico propone y otra persona debe confirmar o descartar. */
@@ -437,26 +437,11 @@ export class OperacionService implements OnModuleInit {
   }
 
   /**
-   * La evidencia llega como data URL desde la cámara del técnico. Se sube a S3
-   * y se guarda solo la clave, como las fotos de reportes y de la bitácora.
-   * Una URL o clave ya existente se conserva tal cual.
+   * La evidencia llega como data URL desde la cámara del técnico. Se valida, se
+   * sube a S3 y se guarda solo la clave (ver guardarImagenCaso).
    */
-  private async guardarEvidencia(valor?: string | null): Promise<string | null> {
-    const texto = valor?.trim();
-    if (!texto) return null;
-    const match = texto.match(/^data:image\/(\w+);base64,(.+)$/);
-    if (!match) return texto;
-    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
-    const key = `evidencias/${crypto.randomUUID()}.${ext}`;
-    await this.s3.send(
-      new PutObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-        Body: Buffer.from(match[2], 'base64'),
-        ContentType: `image/${ext}`,
-      }),
-    );
-    return key;
+  private guardarEvidencia(valor?: string | null): Promise<string | null> {
+    return guardarImagenCaso(this.s3, this.bucket, 'evidencias', valor);
   }
 
   /**

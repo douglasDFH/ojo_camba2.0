@@ -12,6 +12,7 @@ import {
 import { ClientProxy } from '@nestjs/microservices';
 import { AccionRecomendacion, ROLES, TCP_PATTERNS } from '@ojo-camba/common';
 import { sendRpc } from './rpc.helper';
+import { paginacion } from './paginacion';
 import { RequireRoles, RolesGuard, TokenValidation } from './roles.guard';
 
 type AuthenticatedRequest = { user: TokenValidation };
@@ -338,8 +339,7 @@ export class PrediccionController {
   ) {
     return sendRpc(
       this.admin.send(TCP_PATTERNS.ADMIN.LIST_DECISIONES_RECOMENDACION, {
-        page: page ? parseInt(page, 10) : undefined,
-        limit: limit ? parseInt(limit, 10) : undefined,
+        ...paginacion(page, limit),
         zona: zona || undefined,
         accion: accion || undefined,
       }),

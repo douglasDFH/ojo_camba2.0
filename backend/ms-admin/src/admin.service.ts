@@ -9,8 +9,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
-import * as crypto from 'crypto';
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import {
   Reporte,
   Dispositivo,
@@ -37,6 +36,7 @@ import {
   AsignarCuadrillaDto,
 } from './dto';
 import { OperacionService } from './operacion.service';
+import { guardarImagenCaso } from './imagen-caso';
 
 export interface DashboardInsight {
   nivel: 'alerta' | 'atencion' | 'positivo';
@@ -99,6 +99,36 @@ function fechaFinExclusivaUtc(fecha?: string): Date | undefined {
   if (!valor) return undefined;
   valor.setUTCDate(valor.getUTCDate() + 1);
   return valor;
+}
+
+/**
+ * Exige que estado_nuevo (si viene) sea un estado del Caso y una transición
+ * legal desde el estado actual.
+ *
+ * Nota sobre el texto de estos mensajes: sendRpc() en el gateway enruta las
+ * excepciones por subcadena de texto cuando no viaja el código (deuda técnica
+ * TD-04). "invalido" cae en el chequeo de UnauthorizedException (pensado para
+ * tokens), así que estos mensajes usan "deben", que solo cae en BadRequest.
+ */
+function exigirTransicionLegal(estadoActual: string, estadoNuevo?: string): void {
+  if (!estadoNuevo) return;
+
+  const validos = Object.values(EstadoCaso);
+  if (!validos.includes(estadoNuevo as EstadoCaso)) {
+    throw new BadRequestException(`Los valores de estado deben ser uno de: ${validos.join(', ')}.`);
+  }
+
+  // Flujo secuencial obligatorio: no basta con que el valor exista en el enum,
+  // tiene que ser una transición legal desde el estado actual.
+  if (!puedeTransicionarCaso(estadoActual as EstadoCaso, estadoNuevo as EstadoCaso)) {
+    const siguientesValidos = TRANSICIONES_CASO[estadoActual as EstadoCaso] ?? [];
+    throw new BadRequestException(
+      `Los cambios de estado deben seguir el flujo secuencial: no se puede pasar de "${estadoActual}" a "${estadoNuevo}". ` +
+        (siguientesValidos.length
+          ? `Desde "${estadoActual}" solo se permite pasar a: ${siguientesValidos.join(', ')}.`
+          : `"${estadoActual}" es un estado terminal, no admite más cambios.`),
+    );
+  }
 }
 
 function actualizacionImagePath(a: { id: number; url_imagen: string | null }): string | null {
@@ -281,19 +311,27 @@ export class AdminService {
   }
 
   async rejectReport(dto: RejectReportDto) {
-    const reporte = await this.reporteRepo.findOne({ where: { id: dto.report_id } });
-    if (!reporte) throw new NotFoundException('Reporte no encontrado');
-    if (reporte.estado !== EstadoReporte.Reportado) {
-      throw new BadRequestException('Solo se pueden rechazar reportes en estado Reportado');
-    }
+    // Mismo bloqueo que acceptReport: sin él, un rechazo y una aceptación
+    // simultáneos pasaban ambos el chequeo de "Reportado" y el reporte podía
+    // quedar Rechazado pero ya vinculado a un Caso de Obra.
+    return this.reporteRepo.manager.transaction(async (manager) => {
+      const reporte = await manager.findOne(Reporte, {
+        where: { id: dto.report_id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!reporte) throw new NotFoundException('Reporte no encontrado');
+      if (reporte.estado !== EstadoReporte.Reportado) {
+        throw new BadRequestException('Solo se pueden rechazar reportes en estado Reportado');
+      }
 
-    reporte.estado = EstadoReporte.Rechazado;
-    reporte.motivo_descarte_digital = dto.motivo;
-    reporte.descartado_por_usuario_id = dto.moderador_id;
-    reporte.descartado_en = new Date();
-    await this.reporteRepo.save(reporte);
+      reporte.estado = EstadoReporte.Rechazado;
+      reporte.motivo_descarte_digital = dto.motivo;
+      reporte.descartado_por_usuario_id = dto.moderador_id;
+      reporte.descartado_en = new Date();
+      await manager.save(reporte);
 
-    return { id: reporte.id, estado: reporte.estado, motivo: reporte.motivo_descarte_digital };
+      return { id: reporte.id, estado: reporte.estado, motivo: reporte.motivo_descarte_digital };
+    });
   }
 
   /** Alertas accionables de la bandeja; no asignan trabajo de cuadrillas. */
@@ -490,66 +528,35 @@ export class AdminService {
 
     // Validar el estado ANTES de persistir la bitacora: evita dejar una
     // actualizacion huerfana cuando estado_nuevo es invalido.
-    //
-    // Nota sobre el texto de estos mensajes: sendRpc() en el gateway enruta
-    // las excepciones por subcadena de texto, no por codigo de error tipado
-    // (deuda tecnica TD-04). "invalido" cae primero en el chequeo de
-    // UnauthorizedException (pensado para tokens), asi que un mensaje de
-    // validacion que lo use termina devolviendo 401 en vez de 400. Se usa
-    // "deben" a proposito porque solo matchea la rama de BadRequestException.
-    if (dto.estado_nuevo) {
-      const validos = Object.values(EstadoCaso);
-      if (!validos.includes(dto.estado_nuevo as EstadoCaso)) {
-        throw new BadRequestException(
-          `Los valores de estado deben ser uno de: ${validos.join(', ')}.`,
-        );
-      }
+    exigirTransicionLegal(grupo.estado_actual, dto.estado_nuevo);
 
-      // Flujo secuencial obligatorio: no basta con que el valor exista en el
-      // enum, tiene que ser una transicion legal desde el estado actual.
-      const estadoActual = grupo.estado_actual as EstadoCaso;
-      const estadoNuevo = dto.estado_nuevo as EstadoCaso;
-      const siguientesValidos = TRANSICIONES_CASO[estadoActual] ?? [];
-      if (!puedeTransicionarCaso(estadoActual, estadoNuevo)) {
-        throw new BadRequestException(
-          `Los cambios de estado deben seguir el flujo secuencial: no se puede pasar de "${grupo.estado_actual}" a "${dto.estado_nuevo}". ` +
-            (siguientesValidos.length
-              ? `Desde "${grupo.estado_actual}" solo se permite pasar a: ${siguientesValidos.join(', ')}.`
-              : `"${grupo.estado_actual}" es un estado terminal, no admite más cambios.`),
-        );
-      }
-    }
-
-    // Si viene una foto nueva en base64 (bitacora del tecnico), subirla a S3
-    // y persistir solo la key — igual que ms-register con las fotos de reportes.
-    let urlImagen = dto.url_imagen ?? null;
-    if (urlImagen) {
-      const match = urlImagen.match(/^data:image\/(\w+);base64,(.+)$/);
-      if (match) {
-        const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
-        const buffer = Buffer.from(match[2], 'base64');
-        const filename = `actualizaciones/${crypto.randomUUID()}.${ext}`;
-        await this.s3.send(
-          new PutObjectCommand({
-            Bucket: this.bucket,
-            Key: filename,
-            Body: buffer,
-            ContentType: `image/${ext}`,
-          }),
-        );
-        urlImagen = filename;
-      }
-    }
+    // La foto de la bitácora se valida y sube a S3; se persiste solo la clave.
+    const urlImagen = await guardarImagenCaso(
+      this.s3,
+      this.bucket,
+      'actualizaciones',
+      dto.url_imagen,
+    );
 
     // Bitácora, estado del caso y estado de sus reportes en una sola
     // transacción: un fallo a mitad no deja un caso con historia incoherente.
     const actualizacion = await this.grupoRepo.manager.transaction(async (manager) => {
+      // El chequeo de arriba evita subir la foto de un cambio inválido; este,
+      // con la fila bloqueada, evita que dos cambios simultáneos lo pasen con
+      // el mismo estado de partida (p. ej. dos "Finalizado" sobre un caso).
+      const bloqueado = await manager.findOne(GrupoReporte, {
+        where: { id: dto.grupo_id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!bloqueado) throw new NotFoundException('Caso de Obra no encontrado');
+      exigirTransicionLegal(bloqueado.estado_actual, dto.estado_nuevo);
+
       const nueva = await manager.save(
         manager.create(ActualizacionCaso, {
           grupo_id: dto.grupo_id,
           usuario_id: dto.usuario_id,
           comentario: dto.comentario,
-          estado_anterior: dto.estado_nuevo ? grupo.estado_actual : null,
+          estado_anterior: dto.estado_nuevo ? bloqueado.estado_actual : null,
           estado_nuevo: dto.estado_nuevo ?? null,
           recursos_solicitados: dto.recursos_solicitados ?? null,
           fecha_estimada_fin: dto.fecha_estimada_fin ?? null,
@@ -560,11 +567,11 @@ export class AdminService {
       );
 
       if (dto.estado_nuevo) {
-        grupo.estado_actual = dto.estado_nuevo;
+        bloqueado.estado_actual = dto.estado_nuevo;
         if (dto.fecha_estimada_fin) {
-          grupo.fecha_estimada_fin = dto.fecha_estimada_fin;
+          bloqueado.fecha_estimada_fin = dto.fecha_estimada_fin;
         }
-        await manager.save(grupo);
+        await manager.save(bloqueado);
         await manager.update(
           Reporte,
           { grupo_id: dto.grupo_id },

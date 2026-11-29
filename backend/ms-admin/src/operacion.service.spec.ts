@@ -461,7 +461,8 @@ describe('OperacionService', () => {
         tecnico_id: 9,
         estado_propuesto: EstadoCaso.Finalizado,
         comentario: 'Bache reparado.',
-        evidencia_url: 'data:image/jpeg;base64,AAAA',
+        // Cabecera JPEG real (FF D8 FF E0 ... JFIF): la evidencia se valida por sus bytes.
+        evidencia_url: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==',
       });
 
       expect(s3).toHaveBeenCalledTimes(1);

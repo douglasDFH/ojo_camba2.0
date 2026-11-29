@@ -15,6 +15,7 @@ import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { ROLES, TCP_PATTERNS } from '@ojo-camba/common';
 import { sendRpc } from './rpc.helper';
+import { paginacion } from './paginacion';
 import { EventsGateway } from './events/events.gateway';
 import { BackofficeGuard } from './ai-access.guard';
 import { RequireRoles, ROLES_GESTION, RolesGuard, type TokenValidation } from './roles.guard';
@@ -80,8 +81,7 @@ export class AdminController {
   listPending(@Query() query: { page?: string; limit?: string }) {
     return sendRpc(
       this.client.send(TCP_PATTERNS.ADMIN.LIST_PENDING, {
-        page: query.page ? parseInt(query.page, 10) : undefined,
-        limit: query.limit ? parseInt(query.limit, 10) : undefined,
+        ...paginacion(query.page, query.limit),
       }),
     );
   }
@@ -97,8 +97,7 @@ export class AdminController {
   listReviewHistory(@Query() query: { page?: string; limit?: string }) {
     return sendRpc(
       this.client.send(TCP_PATTERNS.ADMIN.LIST_REVIEW_HISTORY, {
-        page: query.page ? parseInt(query.page, 10) : undefined,
-        limit: query.limit ? parseInt(query.limit, 10) : undefined,
+        ...paginacion(query.page, query.limit),
       }),
     );
   }
@@ -260,8 +259,7 @@ export class AdminController {
   ) {
     return sendRpc(
       this.client.send(TCP_PATTERNS.ADMIN.LIST_GROUPS, {
-        page: query.page ? parseInt(query.page, 10) : undefined,
-        limit: query.limit ? parseInt(query.limit, 10) : undefined,
+        ...paginacion(query.page, query.limit),
         estado: query.estado || undefined,
         ficha: query.ficha || undefined,
         desde: query.desde || undefined,
@@ -389,8 +387,7 @@ export class AdminController {
   listDevices(@Query() query: { page?: string; limit?: string; banned_only?: string }) {
     return sendRpc(
       this.client.send(TCP_PATTERNS.ADMIN.LIST_DEVICES, {
-        page: query.page ? parseInt(query.page, 10) : undefined,
-        limit: query.limit ? parseInt(query.limit, 10) : undefined,
+        ...paginacion(query.page, query.limit),
         banned_only: query.banned_only === 'true',
       }),
     );

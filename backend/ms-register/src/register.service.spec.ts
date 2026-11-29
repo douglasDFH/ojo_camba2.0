@@ -3,7 +3,8 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { S3Client } from '@aws-sdk/client-s3';
 import * as h3 from 'h3-js';
-import { Reporte, Dispositivo, Categoria } from '@ojo-camba/common';
+import { And, DataSource, IsNull, Not } from 'typeorm';
+import { Reporte, Dispositivo, Categoria, ENTIDADES } from '@ojo-camba/common';
 import { RegisterService } from './register.service';
 
 const IMG =
@@ -227,5 +228,88 @@ describe('RegisterService.create', () => {
       expect.objectContaining({ device_id: 'd1' }),
       ['device_id'],
     );
+  });
+});
+
+describe('RegisterService.vincularDevice', () => {
+  const DISPOSITIVO = '3f1c2b9e-6a4d-4c1e-9b7a-2d5e8f0a1b3c';
+  let service: RegisterService;
+  let reporteRepo: Record<string, jest.Mock>;
+  let dispositivoRepo: Record<string, jest.Mock>;
+
+  beforeEach(async () => {
+    reporteRepo = {
+      findOne: jest.fn().mockResolvedValue(null),
+      update: jest.fn().mockResolvedValue({ affected: 2 }),
+    };
+    dispositivoRepo = { findOne: jest.fn().mockResolvedValue({ device_id: DISPOSITIVO }) };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        RegisterService,
+        { provide: getRepositoryToken(Reporte), useValue: reporteRepo },
+        { provide: getRepositoryToken(Dispositivo), useValue: dispositivoRepo },
+        { provide: getRepositoryToken(Categoria), useValue: {} },
+      ],
+    }).compile();
+    service = module.get(RegisterService);
+  });
+
+  it('asigna a la cuenta los reportes anónimos del dispositivo', async () => {
+    await expect(service.vincularDevice(7, DISPOSITIVO)).resolves.toEqual({ vinculados: 2 });
+    expect(reporteRepo.update).toHaveBeenCalledWith(
+      { device_id: DISPOSITIVO, usuario_id: IsNull() },
+      { usuario_id: 7 },
+    );
+  });
+
+  it('rechaza un dispositivo que ya tiene reportes de otra cuenta', async () => {
+    reporteRepo.findOne.mockResolvedValue({ id: 10 });
+    await expect(service.vincularDevice(7, DISPOSITIVO)).rejects.toThrow(
+      'ya está vinculado a otra cuenta',
+    );
+    expect(reporteRepo.update).not.toHaveBeenCalled();
+  });
+
+  it('busca reportes de otra cuenta, no de la propia (volver a vincular es idempotente)', async () => {
+    await service.vincularDevice(7, DISPOSITIVO);
+    expect(reporteRepo.findOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { device_id: DISPOSITIVO, usuario_id: And(Not(IsNull()), Not(7)) },
+      }),
+    );
+  });
+
+  it('rechaza un dispositivo bloqueado por spam', async () => {
+    dispositivoRepo.findOne.mockResolvedValue({ device_id: DISPOSITIVO, is_banned: true });
+    await expect(service.vincularDevice(7, DISPOSITIVO)).rejects.toThrow(ForbiddenException);
+    expect(reporteRepo.update).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Con `usuario_id: null`, TypeORM armaba "usuario_id = NULL", que en SQL nunca
+ * es verdadero: vincular no asignaba ningún reporte. Se comprueba el SQL real
+ * que genera TypeORM (sin conectarse a la base).
+ */
+describe('SQL de la vinculación', () => {
+  let ds: DataSource;
+
+  beforeAll(async () => {
+    ds = new DataSource({ type: 'postgres', entities: ENTIDADES });
+    // buildMetadatas es protegido: arma los metadatos sin abrir conexión.
+    await (ds as unknown as { buildMetadatas(): Promise<void> }).buildMetadatas();
+  });
+
+  it('solo toca reportes sin dueño: usuario_id IS NULL', () => {
+    const [sql] = ds
+      .createQueryBuilder()
+      .update(Reporte)
+      .set({ usuario_id: 7 })
+      .where({ device_id: 'd', usuario_id: IsNull() })
+      .getQueryAndParameters();
+    const condicion = sql.slice(sql.indexOf('WHERE'));
+    expect(condicion).toContain('"usuario_id" IS NULL');
+    expect(condicion).not.toContain('"usuario_id" = $');
   });
 });

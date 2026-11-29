@@ -9,7 +9,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MoreThan, Repository } from 'typeorm';
+import { And, IsNull, MoreThan, Not, Repository } from 'typeorm';
 import * as h3 from 'h3-js';
 import * as crypto from 'crypto';
 import {
@@ -347,9 +347,34 @@ export class RegisterService implements OnModuleInit {
     };
   }
 
+  /**
+   * Asigna a la cuenta los reportes anónimos hechos desde este dispositivo.
+   *
+   * Un dispositivo pertenece a una sola cuenta: si ya tiene reportes de otra,
+   * se rechaza, así un device_id filtrado no sirve para quitarle reportes (ni
+   * los puntos que den al aceptarse) a quien ya lo vinculó. Volver a vincular
+   * a la misma cuenta es idempotente.
+   */
   async vincularDevice(userId: number, deviceId: string) {
+    const dispositivo = await this.dispositivoRepo.findOne({ where: { device_id: deviceId } });
+    if (dispositivo?.is_banned) {
+      throw new ForbiddenException('Este dispositivo está bloqueado y no puede vincularse.');
+    }
+
+    const deOtraCuenta = await this.reporteRepo.findOne({
+      where: { device_id: deviceId, usuario_id: And(Not(IsNull()), Not(userId)) },
+      select: { id: true },
+    });
+    if (deOtraCuenta) {
+      throw new ForbiddenException('Este dispositivo ya está vinculado a otra cuenta.');
+    }
+
+    // usuario_id IS NULL en el WHERE: si dos cuentas vinculan a la vez, la
+    // segunda no pisa los reportes que la primera ya tomó.
     const result = await this.reporteRepo.update(
-      { device_id: deviceId, usuario_id: null as unknown as number },
+      // IsNull(), no null: con null TypeORM genera "usuario_id = NULL", que en
+      // SQL nunca es verdadero, y la vinculación no tocaba ningún reporte.
+      { device_id: deviceId, usuario_id: IsNull() },
       { usuario_id: userId },
     );
     return { vinculados: result.affected ?? 0 };

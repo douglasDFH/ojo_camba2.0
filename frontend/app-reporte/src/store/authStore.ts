@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import * as auth from '../lib/auth';
+import { EVENTO_SESION_CERRADA } from '../lib/sesion';
 
 interface AuthState {
   user: { id: number; nombre: string; email: string } | null;
@@ -32,3 +33,8 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ user, isLoggedIn: logged });
   },
 }));
+
+// Si la sesión vence y no se pudo renovar, la app sigue como anónima.
+window.addEventListener(EVENTO_SESION_CERRADA, () =>
+  useAuthStore.setState({ user: null, isLoggedIn: false }),
+);

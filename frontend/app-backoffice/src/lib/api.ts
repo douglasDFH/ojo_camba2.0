@@ -1,4 +1,9 @@
-const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000';
+import { getToken } from './auth';
+import { renovarSesion } from './sesion';
+
+export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000';
+
+const RUTAS_SIN_RENOVAR = /^\/auth\/(login|register|refresh)\b/;
 
 /**
  * Una doble pulsación puede ocurrir antes de que React alcance a deshabilitar
@@ -25,14 +30,23 @@ export function getImageUrl(url_imagen: string | null): string {
 }
 
 async function ejecutarFetchAPI<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = localStorage.getItem('ojo_camba_admin_token');
-  const headers = new Headers(options?.headers);
-  if (options?.body !== undefined && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const enviar = () => {
+    const token = getToken();
+    const headers = new Headers(options?.headers);
+    if (options?.body !== undefined && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    return fetch(`${API_URL}${path}`, { ...options, headers });
+  };
 
-  const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+  const tokenUsado = getToken();
+  let res = await enviar();
+  // Access token vencido: se renueva con el refresh token y se reintenta una
+  // vez. Login, registro y refresh no se reintentan: ahí un 401 es la respuesta.
+  if (res.status === 401 && tokenUsado && !RUTAS_SIN_RENOVAR.test(path)) {
+    if (await renovarSesion(API_URL, tokenUsado)) res = await enviar();
+  }
   if (!res.ok) {
     const text = await res.text();
     throw new Error(text || `HTTP ${res.status}`);

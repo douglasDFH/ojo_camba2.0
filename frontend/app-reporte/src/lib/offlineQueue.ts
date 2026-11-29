@@ -1,4 +1,6 @@
 import { authHeaders } from './api';
+import { getToken } from './auth';
+import { renovarSesion } from './sesion';
 const QUEUE_KEY = 'ojo_camba_offline_queue';
 
 interface QueuedReporte {
@@ -41,13 +43,24 @@ export async function flush(baseUrl: string) {
   let success = 0;
   for (let i = queue.length - 1; i >= 0; i--) {
     try {
-      const res = await fetch(`${baseUrl}/reportes`, {
-        method: 'POST',
-        // El autor sale del token vigente al enviar; el usuario_id guardado en la
-        // cola ya no se usa (el gateway lo ignora).
-        headers: authHeaders(),
-        body: JSON.stringify(queue[i]),
-      });
+      const enviar = (anonimo = false) =>
+        fetch(`${baseUrl}/reportes`, {
+          method: 'POST',
+          // El autor sale del token vigente al enviar; el usuario_id guardado en la
+          // cola ya no se usa (el gateway lo ignora).
+          headers: anonimo ? { 'Content-Type': 'application/json' } : authHeaders(),
+          body: JSON.stringify(queue[i]),
+        });
+
+      const tokenUsado = getToken();
+      let res = await enviar();
+      if (res.status === 401) {
+        // Sesión vencida: antes el 401 caía en "rechazo definitivo" y el reporte
+        // se borraba de la cola. Se renueva la sesión y, si no se puede, se
+        // envía como anónimo: el reporte vale más que su autoría.
+        const renovada = tokenUsado ? await renovarSesion(baseUrl, tokenUsado) : false;
+        res = await enviar(!renovada);
+      }
       if (res.ok) {
         removeQueued(i);
         success++;
